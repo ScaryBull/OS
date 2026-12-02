@@ -1,0 +1,6 @@
+proxy
+*.o
+build/
+.idea/
+*.iml
+.DS_Store
