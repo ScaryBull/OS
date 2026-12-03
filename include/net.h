@@ -16,6 +16,12 @@ int create_listen_socket(int port);
 int connect_to_host(const char *host, const char *port);
 
 /*
+ * Sets receive and send timeouts (in seconds) on a socket.
+ * Returns 0 on success, or -1 on error.
+ */
+int set_socket_timeout(int fd, int timeout_sec);
+
+/*
  * Sends exactly len bytes to fd, handling partial writes and EINTR.
  * Returns 0 on success, or -1 on error.
  */
