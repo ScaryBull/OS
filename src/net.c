@@ -1,4 +1,5 @@
 #include "net.h"
+#include "log.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -60,7 +62,7 @@ int connect_to_host(const char *host, const char *port) {
     struct addrinfo *res = NULL;
     int err = getaddrinfo(host, port, &hints, &res);
     if (err != 0) {
-        fprintf(stderr, "getaddrinfo(%s:%s): %s\n", host, port, gai_strerror(err));
+        log_error("getaddrinfo(%s:%s): %s", host, port, gai_strerror(err));
         return -1;
     }
 
@@ -79,6 +81,20 @@ int connect_to_host(const char *host, const char *port) {
 
     freeaddrinfo(res);
     return sock;
+}
+
+int set_socket_timeout(int fd, int timeout_sec) {
+    struct timeval tv;
+    tv.tv_sec = timeout_sec;
+    tv.tv_usec = 0;
+
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) {
+        return -1;
+    }
+    if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) < 0) {
+        return -1;
+    }
+    return 0;
 }
 
 int send_all(int fd, const void *buf, size_t len) {

@@ -22,6 +22,9 @@ ssize_t http_read_request(int client_fd, char *buf, size_t buf_size) {
             if (errno == EINTR) {
                 continue;
             }
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                return HTTP_READ_TIMEOUT;
+            }
             return -1;
         }
         if (n == 0) {

@@ -27,9 +27,12 @@ typedef struct {
     char url[HTTP_MAX_URL_LEN]; /* Canonical URL (will be used as cache key) */
 } HttpRequest;
 
+#define HTTP_READ_TIMEOUT     (-2)
+
 /*
  * Reads raw HTTP request headers from client_fd until "\r\n\r\n".
- * Returns number of bytes read on success, 0 on clean EOF, or -1 on error / overflow.
+ * Returns number of bytes read on success, 0 on clean EOF,
+ * HTTP_READ_TIMEOUT on socket timeout, or -1 on error / overflow.
  */
 ssize_t http_read_request(int client_fd, char *buf, size_t buf_size);
 
