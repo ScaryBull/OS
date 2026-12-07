@@ -1,4 +1,6 @@
+#include "cache.h"
 #include "http.h"
+#include "loader.h"
 #include "log.h"
 #include "net.h"
 
@@ -24,6 +26,7 @@ typedef struct {
 } ClientContext;
 
 static volatile sig_atomic_t g_running = 1;
+static Cache g_cache;
 
 static pthread_mutex_t g_clients_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_clients_cond = PTHREAD_COND_INITIALIZER;
@@ -98,62 +101,52 @@ static void handle_client(const ClientContext *ctx) {
         return;
     }
 
-    log_info("[client #%lu %s] %s %s", ctx->client_id, ctx->client_ip, req.method, req.url);
-
-    int origin_fd = connect_to_host(req.host, req.port);
-    if (origin_fd < 0) {
-        log_error("[client #%lu %s] Failed to connect to %s:%s",
-                  ctx->client_id, ctx->client_ip, req.host, req.port);
-        http_send_error(client_fd, 502, "Bad Gateway");
+    int is_new = 0;
+    CacheEntry *entry = cache_get_or_create(&g_cache, req.url, &is_new);
+    if (entry == NULL) {
+        log_error("[client #%lu %s] Failed to allocate cache entry for %s",
+                  ctx->client_id, ctx->client_ip, req.url);
+        http_send_error(client_fd, 503, "Service Unavailable");
         return;
     }
-    set_socket_timeout(origin_fd, SOCKET_TIMEOUT_SEC);
 
-    char origin_req[HTTP_MAX_REQUEST_SIZE];
-    int req_len = http_build_origin_request(&req, origin_req, sizeof(origin_req));
-    if (req_len < 0 || send_all(origin_fd, origin_req, (size_t)req_len) != 0) {
-        log_error("[client #%lu %s] Failed to send request to %s:%s",
-                  ctx->client_id, ctx->client_ip, req.host, req.port);
-        close(origin_fd);
+    if (is_new) {
+        log_info("[client #%lu %s] [MISS] %s %s", ctx->client_id, ctx->client_ip, req.method, req.url);
+        if (loader_start(&g_cache, entry, &req, SOCKET_TIMEOUT_SEC) != 0) {
+            http_send_error(client_fd, 502, "Bad Gateway");
+            cache_entry_release(entry);
+            return;
+        }
+    } else {
+        log_info("[client #%lu %s] [HIT] %s %s", ctx->client_id, ctx->client_ip, req.method, req.url);
+    }
+
+    CacheState final_state = cache_entry_wait_complete(entry);
+    if (final_state != CACHE_COMPLETE) {
+        log_error("[client #%lu %s] Loader failed for %s", ctx->client_id, ctx->client_ip, req.url);
         http_send_error(client_fd, 502, "Bad Gateway");
+        cache_entry_release(entry);
         return;
     }
 
     char io_buf[IO_BUFFER_SIZE];
-    size_t total_forwarded = 0;
-
+    size_t offset = 0;
     for (;;) {
-        ssize_t r = recv(origin_fd, io_buf, sizeof(io_buf), 0);
-        if (r < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                log_error("[client #%lu %s] Timeout reading from %s:%s",
-                          ctx->client_id, ctx->client_ip, req.host, req.port);
-                if (total_forwarded == 0) {
-                    http_send_error(client_fd, 504, "Gateway Timeout");
-                }
-            } else {
-                log_error("[client #%lu %s] Error reading from %s:%s: %s",
-                          ctx->client_id, ctx->client_ip, req.host, req.port, strerror(errno));
-            }
+        size_t chunk_len = cache_entry_copy_chunk(entry, offset, io_buf, sizeof(io_buf));
+        if (chunk_len == 0) {
             break;
         }
-        if (r == 0) {
-            break; /* Origin closed connection (end of HTTP/1.0 response) */
-        }
-        if (send_all(client_fd, io_buf, (size_t)r) != 0) {
+        if (send_all(client_fd, io_buf, chunk_len) != 0) {
             log_info("[client #%lu %s] Client disconnected after %zu bytes",
-                     ctx->client_id, ctx->client_ip, total_forwarded);
+                     ctx->client_id, ctx->client_ip, offset);
             break;
         }
-        total_forwarded += (size_t)r;
+        offset += chunk_len;
     }
 
-    log_info("[client #%lu %s] Completed %s (%zu bytes)",
-             ctx->client_id, ctx->client_ip, req.url, total_forwarded);
-    close(origin_fd);
+    log_info("[client #%lu %s] Sent %zu bytes for %s",
+             ctx->client_id, ctx->client_ip, offset, req.url);
+    cache_entry_release(entry);
 }
 
 static void *client_thread_main(void *arg) {
@@ -193,8 +186,14 @@ int main(int argc, char *argv[]) {
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
 
+    if (cache_init(&g_cache) != 0) {
+        log_error("Failed to initialize cache");
+        return EXIT_FAILURE;
+    }
+
     int listen_fd = create_listen_socket(port);
     if (listen_fd < 0) {
+        cache_destroy(&g_cache);
         return EXIT_FAILURE;
     }
 
@@ -203,10 +202,11 @@ int main(int argc, char *argv[]) {
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) != 0) {
         log_error("Failed to initialize pthread attributes");
         close(listen_fd);
+        cache_destroy(&g_cache);
         return EXIT_FAILURE;
     }
 
-    log_info("Multithreaded HTTP/1.0 proxy listening on port %d...", port);
+    log_info("Multithreaded caching HTTP/1.0 proxy listening on port %d...", port);
 
     unsigned long next_client_id = 1;
     while (g_running) {
@@ -251,6 +251,8 @@ int main(int argc, char *argv[]) {
     close(listen_fd);
     pthread_attr_destroy(&attr);
     wait_for_active_clients();
+    loader_wait_all();
+    cache_destroy(&g_cache);
     log_info("Proxy stopped cleanly.");
     return EXIT_SUCCESS;
 }
