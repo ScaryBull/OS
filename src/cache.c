@@ -270,3 +270,31 @@ size_t cache_entry_copy_chunk(CacheEntry *entry, size_t offset, void *dst, size_
     pthread_mutex_unlock(&entry->mutex);
     return copied;
 }
+
+ssize_t cache_entry_read_wait(CacheEntry *entry, size_t offset, void *dst, size_t max_len) {
+    if (entry == NULL || dst == NULL || max_len == 0) {
+        return -1;
+    }
+
+    pthread_mutex_lock(&entry->mutex);
+
+    while (offset >= entry->size && entry->state == CACHE_LOADING) {
+        pthread_cond_wait(&entry->cond, &entry->mutex);
+    }
+
+    if (entry->state == CACHE_ERROR) {
+        pthread_mutex_unlock(&entry->mutex);
+        return -1;
+    }
+
+    if (offset < entry->size) {
+        size_t available = entry->size - offset;
+        size_t to_copy = available < max_len ? available : max_len;
+        memcpy(dst, entry->data + offset, to_copy);
+        pthread_mutex_unlock(&entry->mutex);
+        return (ssize_t)to_copy;
+    }
+
+    pthread_mutex_unlock(&entry->mutex);
+    return 0;
+}

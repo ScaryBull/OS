@@ -76,6 +76,10 @@ static void *loader_thread_main(void *arg) {
     }
 
     char buf[LOADER_IO_BUFFER_SIZE];
+    char status_probe[128];
+    size_t probe_len = 0;
+    int status_checked = 0;
+    int cacheable = 1;
     size_t total_received = 0;
     int ok = 1;
 
@@ -93,6 +97,24 @@ static void *loader_thread_main(void *arg) {
             break; /* End of HTTP/1.0 response */
         }
 
+        if (!status_checked) {
+            size_t space = sizeof(status_probe) - probe_len;
+            size_t to_copy = (size_t)r < space ? (size_t)r : space;
+            memcpy(status_probe + probe_len, buf, to_copy);
+            probe_len += to_copy;
+
+            int http_status = http_parse_response_status(status_probe, probe_len);
+            if (http_status != 0) {
+                status_checked = 1;
+                if (http_status != 200) {
+                    cacheable = 0;
+                    log_info("[loader] Status %d for %s — streaming without caching",
+                             http_status, req->url);
+                    cache_remove(cache, entry);
+                }
+            }
+        }
+
         if (cache_entry_append(entry, buf, (size_t)r) != 0) {
             log_error("[loader] Failed to append %zd bytes to cache for %s", r, req->url);
             ok = 0;
@@ -102,8 +124,17 @@ static void *loader_thread_main(void *arg) {
     }
 
     if (ok && total_received > 0) {
+        if (!status_checked) {
+            /* Response did not contain a valid HTTP status line — do not keep in cache */
+            cacheable = 0;
+            cache_remove(cache, entry);
+        }
         cache_entry_finish(entry);
-        log_info("[loader] Cached %s (%zu bytes)", req->url, total_received);
+        if (cacheable) {
+            log_info("[loader] Cached %s (%zu bytes)", req->url, total_received);
+        } else {
+            log_info("[loader] Finished non-cacheable %s (%zu bytes)", req->url, total_received);
+        }
     } else {
         if (ok && total_received == 0) {
             log_error("[loader] Empty response from %s:%s for %s", req->host, req->port, req->url);
