@@ -48,6 +48,14 @@ HttpParseStatus http_parse_request(const char *raw_req, HttpRequest *req);
 int http_build_origin_request(const HttpRequest *req, char *out_buf, size_t out_size);
 
 /*
+ * Parses the HTTP status code from the start of a response buffer
+ * (e.g., "HTTP/1.0 200 OK\r\n" -> 200).
+ * Returns status code (100..599) on success, 0 if status line is incomplete,
+ * or -1 if malformed.
+ */
+int http_parse_response_status(const char *buf, size_t len);
+
+/*
  * Sends a minimal HTTP/1.0 error response to client_fd.
  */
 void http_send_error(int client_fd, int status_code, const char *reason);

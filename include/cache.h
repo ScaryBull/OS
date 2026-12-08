@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #define CACHE_BUCKETS        256
 #define CACHE_MAX_ENTRY_SIZE (64U * 1024U * 1024U) /* 64 MiB safety cap per entry */
@@ -77,5 +78,14 @@ CacheState cache_entry_wait_complete(CacheEntry *entry);
  * Returns number of bytes copied (0 if offset >= entry->size).
  */
 size_t cache_entry_copy_chunk(CacheEntry *entry, size_t offset, void *dst, size_t max_len);
+
+/*
+ * Streaming reader: blocks while offset >= entry->size and entry is CACHE_LOADING.
+ * Returns:
+ *   > 0 : number of bytes copied into dst (ready to send to client immediately)
+ *     0 : end of stream (CACHE_COMPLETE and all bytes consumed)
+ *    -1 : error (CACHE_ERROR or invalid arguments)
+ */
+ssize_t cache_entry_read_wait(CacheEntry *entry, size_t offset, void *dst, size_t max_len);
 
 #endif /* CACHE_H */

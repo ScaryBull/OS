@@ -121,30 +121,32 @@ static void handle_client(const ClientContext *ctx) {
         log_info("[client #%lu %s] [HIT] %s %s", ctx->client_id, ctx->client_ip, req.method, req.url);
     }
 
-    CacheState final_state = cache_entry_wait_complete(entry);
-    if (final_state != CACHE_COMPLETE) {
-        log_error("[client #%lu %s] Loader failed for %s", ctx->client_id, ctx->client_ip, req.url);
-        http_send_error(client_fd, 502, "Bad Gateway");
-        cache_entry_release(entry);
-        return;
-    }
-
     char io_buf[IO_BUFFER_SIZE];
     size_t offset = 0;
     for (;;) {
-        size_t chunk_len = cache_entry_copy_chunk(entry, offset, io_buf, sizeof(io_buf));
-        if (chunk_len == 0) {
-            break;
+        ssize_t chunk_len = cache_entry_read_wait(entry, offset, io_buf, sizeof(io_buf));
+        if (chunk_len < 0) {
+            log_error("[client #%lu %s] Loader failed for %s (after %zu bytes)",
+                      ctx->client_id, ctx->client_ip, req.url, offset);
+            if (offset == 0) {
+                http_send_error(client_fd, 502, "Bad Gateway");
+            }
+            cache_entry_release(entry);
+            return;
         }
-        if (send_all(client_fd, io_buf, chunk_len) != 0) {
+        if (chunk_len == 0) {
+            break; /* All bytes streamed and loader finished */
+        }
+        if (send_all(client_fd, io_buf, (size_t)chunk_len) != 0) {
             log_info("[client #%lu %s] Client disconnected after %zu bytes",
                      ctx->client_id, ctx->client_ip, offset);
-            break;
+            cache_entry_release(entry);
+            return;
         }
-        offset += chunk_len;
+        offset += (size_t)chunk_len;
     }
 
-    log_info("[client #%lu %s] Sent %zu bytes for %s",
+    log_info("[client #%lu %s] Streamed %zu bytes for %s",
              ctx->client_id, ctx->client_ip, offset, req.url);
     cache_entry_release(entry);
 }

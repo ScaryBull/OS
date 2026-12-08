@@ -259,6 +259,45 @@ int http_build_origin_request(const HttpRequest *req, char *out_buf, size_t out_
     return n;
 }
 
+int http_parse_response_status(const char *buf, size_t len) {
+    if (buf == NULL || len == 0) {
+        return 0;
+    }
+
+    const char *nl = memchr(buf, '\n', len);
+    if (nl == NULL) {
+        return (len >= 128) ? -1 : 0; /* Need more bytes unless line is abnormally long */
+    }
+
+    size_t line_len = (size_t)(nl - buf);
+    if (line_len < 12) { /* Minimum: "HTTP/1.0 200" */
+        return -1;
+    }
+    if (strncasecmp(buf, "HTTP/", 5) != 0) {
+        return -1;
+    }
+
+    const char *sp = memchr(buf, ' ', line_len);
+    if (sp == NULL) {
+        return -1;
+    }
+    while (sp < buf + line_len && *sp == ' ') {
+        sp++;
+    }
+    if (buf + line_len - sp < 3 ||
+        !isdigit((unsigned char)sp[0]) ||
+        !isdigit((unsigned char)sp[1]) ||
+        !isdigit((unsigned char)sp[2])) {
+        return -1;
+    }
+
+    int code = (sp[0] - '0') * 100 + (sp[1] - '0') * 10 + (sp[2] - '0');
+    if (code < 100 || code > 599) {
+        return -1;
+    }
+    return code;
+}
+
 void http_send_error(int client_fd, int status_code, const char *reason) {
     char body[256];
     int body_len = snprintf(body, sizeof(body), "%d %s\n", status_code, reason);
