@@ -171,10 +171,11 @@ HttpParseStatus http_parse_request(const char *raw_req, HttpRequest *req) {
     }
 
     /* Validate method */
-    if (strlen(line) >= sizeof(req->method)) {
+    size_t method_len = strlen(line);
+    if (method_len >= sizeof(req->method)) {
         return HTTP_PARSE_BAD_REQUEST;
     }
-    snprintf(req->method, sizeof(req->method), "%s", line);
+    memcpy(req->method, line, method_len + 1);
 
     if (strcmp(req->method, "GET") != 0) {
         return HTTP_PARSE_METHOD_NOT_ALLOWED;
@@ -198,10 +199,11 @@ HttpParseStatus http_parse_request(const char *raw_req, HttpRequest *req) {
         }
 
         const char *path = slash ? slash : "/";
-        if (strlen(path) >= sizeof(req->path)) {
+        size_t path_len = strlen(path);
+        if (path_len >= sizeof(req->path)) {
             return HTTP_PARSE_URI_TOO_LONG;
         }
-        snprintf(req->path, sizeof(req->path), "%s", path);
+        memcpy(req->path, path, path_len + 1);
     } else if (uri[0] == '/') {
         /* Fallback for origin-form requests with Host header */
         char host_hdr[HTTP_MAX_HOST_LEN + HTTP_MAX_PORT_LEN];
@@ -213,10 +215,11 @@ HttpParseStatus http_parse_request(const char *raw_req, HttpRequest *req) {
                             req->port, sizeof(req->port)) != 0) {
             return HTTP_PARSE_BAD_REQUEST;
         }
-        if (strlen(uri) >= sizeof(req->path)) {
+        size_t uri_len = strlen(uri);
+        if (uri_len >= sizeof(req->path)) {
             return HTTP_PARSE_URI_TOO_LONG;
         }
-        snprintf(req->path, sizeof(req->path), "%s", uri);
+        memcpy(req->path, uri, uri_len + 1);
     } else {
         return HTTP_PARSE_BAD_REQUEST;
     }
