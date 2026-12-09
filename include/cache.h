@@ -6,8 +6,9 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#define CACHE_BUCKETS        256
-#define CACHE_MAX_ENTRY_SIZE (64U * 1024U * 1024U) /* 64 MiB safety cap per entry */
+#define CACHE_BUCKETS           256
+#define CACHE_DEFAULT_MAX_BYTES (64U * 1024U * 1024U) /* 64 MiB default total cache limit */
+#define CACHE_MAX_ENTRY_SIZE    (64U * 1024U * 1024U) /* 64 MiB safety cap per entry */
 
 typedef enum {
     CACHE_LOADING = 0,
@@ -26,33 +27,50 @@ typedef struct CacheEntry {
     pthread_mutex_t mutex;
     pthread_cond_t cond;
 
-    struct CacheEntry *hash_next; /* Protected by Cache::table_mutex */
+    /* Fields below are protected strictly by Cache::table_mutex */
+    int in_table;
+    size_t accounted_bytes;
+    struct CacheEntry *hash_next;
+    struct CacheEntry *lru_prev;
+    struct CacheEntry *lru_next;
 } CacheEntry;
 
 typedef struct {
     CacheEntry *buckets[CACHE_BUCKETS];
+    CacheEntry *lru_head; /* Most recently used */
+    CacheEntry *lru_tail; /* Least recently used (eviction candidates) */
     pthread_mutex_t table_mutex;
     size_t entry_count;
+    size_t total_bytes;
+    size_t max_bytes;
 } Cache;
 
 /*
- * Initializes and destroys the cache table.
+ * Initializes the cache table with a maximum total size in bytes
+ * (if max_bytes == 0, uses CACHE_DEFAULT_MAX_BYTES).
  */
-int cache_init(Cache *cache);
+int cache_init(Cache *cache, size_t max_bytes);
 void cache_destroy(Cache *cache);
 
 /*
  * Atomically looks up url in the cache or creates a new entry in CACHE_LOADING state.
- * - On hit: sets *is_new = 0 and returns entry with refcount incremented for caller.
- * - On miss: inserts new entry, sets *is_new = 1, returns entry with refcount incremented for caller.
+ * - On hit: promotes entry to MRU head, sets *is_new = 0, increments refcount.
+ * - On miss: inserts new entry at MRU head, sets *is_new = 1, increments refcount.
  * - On allocation failure: returns NULL.
  */
 CacheEntry *cache_get_or_create(Cache *cache, const char *url, int *is_new);
 
 /*
- * Removes entry from the cache table (if still present) and drops the table's reference.
+ * Removes entry from the cache table and LRU list (if still present),
+ * adjusts total_bytes, and drops the table's reference.
  */
 void cache_remove(Cache *cache, CacheEntry *entry);
+
+/*
+ * Accounts newly appended bytes for an in-table entry and evicts LRU entries
+ * (that are CACHE_COMPLETE with no active readers) if total_bytes > max_bytes.
+ */
+void cache_account_bytes(Cache *cache, CacheEntry *entry, size_t added_bytes);
 
 /*
  * Reference counting for CacheEntry.
@@ -66,18 +84,6 @@ void cache_entry_release(CacheEntry *entry);
 int cache_entry_append(CacheEntry *entry, const void *buf, size_t len);
 void cache_entry_finish(CacheEntry *entry);
 void cache_entry_fail(CacheEntry *entry);
-
-/*
- * Blocks until entry leaves CACHE_LOADING state.
- * Returns final state (CACHE_COMPLETE or CACHE_ERROR).
- */
-CacheState cache_entry_wait_complete(CacheEntry *entry);
-
-/*
- * Copies up to max_len bytes starting at offset from entry into dst.
- * Returns number of bytes copied (0 if offset >= entry->size).
- */
-size_t cache_entry_copy_chunk(CacheEntry *entry, size_t offset, void *dst, size_t max_len);
 
 /*
  * Streaming reader: blocks while offset >= entry->size and entry is CACHE_LOADING.

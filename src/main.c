@@ -162,12 +162,13 @@ static void *client_thread_main(void *arg) {
 
 int main(int argc, char *argv[]) {
     int port = DEFAULT_PORT;
+    size_t cache_max_bytes = CACHE_DEFAULT_MAX_BYTES;
 
-    if (argc > 2) {
-        fprintf(stderr, "Usage: %s [port]\n", argv[0]);
+    if (argc > 3) {
+        fprintf(stderr, "Usage: %s [port] [cache_limit_mb]\n", argv[0]);
         return EXIT_FAILURE;
     }
-    if (argc == 2) {
+    if (argc >= 2) {
         char *endptr = NULL;
         long parsed = strtol(argv[1], &endptr, 10);
         if (*endptr != '\0' || parsed <= 0 || parsed > 65535) {
@@ -175,6 +176,15 @@ int main(int argc, char *argv[]) {
             return EXIT_FAILURE;
         }
         port = (int)parsed;
+    }
+    if (argc == 3) {
+        char *endptr = NULL;
+        long mb = strtol(argv[2], &endptr, 10);
+        if (*endptr != '\0' || mb <= 0 || mb > 4096) {
+            fprintf(stderr, "Invalid cache_limit_mb: %s (expected 1..4096)\n", argv[2]);
+            return EXIT_FAILURE;
+        }
+        cache_max_bytes = (size_t)mb * 1024U * 1024U;
     }
 
     /* Ignore SIGPIPE so client disconnects do not terminate the proxy */
@@ -188,7 +198,7 @@ int main(int argc, char *argv[]) {
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
 
-    if (cache_init(&g_cache) != 0) {
+    if (cache_init(&g_cache, cache_max_bytes) != 0) {
         log_error("Failed to initialize cache");
         return EXIT_FAILURE;
     }
@@ -208,7 +218,8 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    log_info("Multithreaded caching HTTP/1.0 proxy listening on port %d...", port);
+    log_info("Multithreaded caching HTTP/1.0 proxy listening on port %d (cache limit: %zu MiB)...",
+             port, cache_max_bytes / (1024U * 1024U));
 
     unsigned long next_client_id = 1;
     while (g_running) {

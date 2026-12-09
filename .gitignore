@@ -1,4 +1,6 @@
 proxy
+proxy_asan
+proxy_tsan
 *.o
 build/
 .idea/

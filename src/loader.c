@@ -120,6 +120,7 @@ static void *loader_thread_main(void *arg) {
             ok = 0;
             break;
         }
+        cache_account_bytes(cache, entry, (size_t)r);
         total_received += (size_t)r;
     }
 

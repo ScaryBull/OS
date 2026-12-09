@@ -6,7 +6,7 @@ TARGET  := proxy
 SRCS    := $(wildcard src/*.c)
 OBJS    := $(SRCS:.c=.o)
 
-.PHONY: all clean
+.PHONY: all asan tsan test clean
 
 all: $(TARGET)
 
@@ -16,5 +16,14 @@ $(TARGET): $(OBJS)
 src/%.o: src/%.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+asan:
+	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -o proxy_asan $(SRCS) $(LDFLAGS)
+
+tsan:
+	$(CC) $(CFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -o proxy_tsan $(SRCS) $(LDFLAGS)
+
+test: $(TARGET)
+	bash tests/test_proxy.sh ./$(TARGET)
+
 clean:
-	rm -f $(TARGET) $(OBJS)
+	rm -f $(TARGET) proxy_asan proxy_tsan $(OBJS)
